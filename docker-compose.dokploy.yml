@@ -1,0 +1,66 @@
+#
+# docker-compose.dokploy.yml: deploy Hermes Agent (OctaveTeam) on Dokploy.
+#
+# In Dokploy: Create Service → Compose → GitHub → this repo, and set
+# Compose Path to ./docker-compose.dokploy.yml. Full steps: DOKPLOY.md.
+#
+# How this file differs from docker-compose.yml (which targets a single host):
+#   - command is `gateway run`. With no command, the image runs the
+#     interactive `hermes` chat, which exits at once without a terminal
+#     ("Input is not a terminal") and takes the whole container down,
+#     so Traefik answers 502 Bad Gateway.
+#   - Gateway and dashboard run in ONE container (HERMES_DASHBOARD=1), both
+#     supervised by s6. There's no network_mode: host and no container_name,
+#     because Dokploy attaches the service to dokploy-network and Traefik
+#     routes to it by service name.
+#   - A named volume holds /opt/data. Dokploy wipes absolute host paths on
+#     redeploy, and only named volumes can use Volume Backups.
+#   - The dashboard listens on 0.0.0.0, so its auth gate is mandatory. It
+#     refuses to start without a sign-in provider, which would also show
+#     up as a 502. The basic-auth variables below are required for that.
+#
+# Variables come from Dokploy's Environment tab. Dokploy writes them to a
+# .env file beside this compose file. See .env.dokploy.example.
+#
+services:
+  hermes:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: octaveteam-hermes:latest
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    # Passes every variable from Dokploy's Environment tab into the
+    # container, so provider keys (OPENROUTER_API_KEY, TELEGRAM_BOT_TOKEN, …)
+    # reach Hermes without editing this file.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      HERMES_DASHBOARD: "1"
+      HERMES_DASHBOARD_HOST: "0.0.0.0"
+      HERMES_DASHBOARD_PORT: "9119"
+      # The https:// address you add in Dokploy's Domains tab. The dashboard
+      # trusts this hostname in its Host/Origin checks and uses it to build
+      # sign-in callbacks behind Traefik.
+      HERMES_DASHBOARD_PUBLIC_URL: ${HERMES_DASHBOARD_PUBLIC_URL:?Set HERMES_DASHBOARD_PUBLIC_URL in the Dokploy Environment tab}
+      HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:?Set HERMES_DASHBOARD_BASIC_AUTH_USERNAME in the Dokploy Environment tab}
+      HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:?Set HERMES_DASHBOARD_BASIC_AUTH_PASSWORD in the Dokploy Environment tab}
+      # Keeps dashboard sessions valid across restarts and redeploys.
+      HERMES_DASHBOARD_BASIC_AUTH_SECRET: ${HERMES_DASHBOARD_BASIC_AUTH_SECRET:?Set HERMES_DASHBOARD_BASIC_AUTH_SECRET in the Dokploy Environment tab}
+    volumes:
+      - hermes-data:/opt/data
+    # Reachable from Traefik on the Docker network only; nothing is published
+    # on the server's own ports. Point the Dokploy domain at port 9119.
+    expose:
+      - "9119"
+    healthcheck:
+      # /api/status stays public even behind the auth gate.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9119/api/status"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+volumes:
+  hermes-data:
