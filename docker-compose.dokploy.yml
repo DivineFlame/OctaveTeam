@@ -9,18 +9,18 @@
 #     interactive `hermes` chat, which exits at once without a terminal
 #     ("Input is not a terminal") and takes the whole container down,
 #     so Traefik answers 502 Bad Gateway.
-#   - Gateway and dashboard run in ONE container (HERMES_DASHBOARD=1), both
-#     supervised by s6. There's no network_mode: host and no container_name,
+#   - One container, supervised by s6. The gateway serves the Webapp on
+#     port 9119. There's no network_mode: host and no container_name,
 #     because Dokploy attaches the service to dokploy-network and Traefik
 #     routes to it by service name.
 #   - A named volume holds /opt/data. Dokploy wipes absolute host paths on
 #     redeploy, and only named volumes can use Volume Backups.
-#   - The dashboard listens on 0.0.0.0, so its auth gate is mandatory. It
-#     refuses to start without a sign-in provider, which would also show
-#     up as a 502. The basic-auth variables below are required for that.
+#   - The Webapp listens on 0.0.0.0, so sign-in is mandatory. It refuses
+#     to start without a sign-in provider, which would also show up as a
+#     502. The basic-auth variables below are required for that.
 #
 # Variables come from Dokploy's Environment tab. Dokploy writes them to a
-# .env file beside this compose file. See .env.dokploy.example.
+# .env file beside this compose file. See env.dokploy.example.
 #
 services:
   hermes:
@@ -37,13 +37,14 @@ services:
       - path: .env
         required: false
     environment:
-      HERMES_DASHBOARD: "1"
-      HERMES_DASHBOARD_HOST: "0.0.0.0"
-      HERMES_DASHBOARD_PORT: "9119"
-      # The https:// address you add in Dokploy's Domains tab. The dashboard
-      # trusts this hostname in its Host/Origin checks and uses it to build
-      # sign-in callbacks behind Traefik.
-      HERMES_DASHBOARD_PUBLIC_URL: ${HERMES_DASHBOARD_PUBLIC_URL:?Set HERMES_DASHBOARD_PUBLIC_URL in the Dokploy Environment tab}
+      # No HERMES_DASHBOARD: the deprecated Web Dashboard is off. The gateway's
+      # own Webapp serves port 9119 instead, and Hermes Desktop connects to the
+      # same address. Its settings (webapp.enabled/host/port/public_url) live
+      # in /opt/data/config.yaml on the volume and are set once. See DOKPLOY.md
+      # → "Webapp and Hermes Desktop".
+      #
+      # The Webapp signs in with the dashboard's providers, so these
+      # HERMES_DASHBOARD_* variables are still required.
       HERMES_DASHBOARD_BASIC_AUTH_USERNAME: ${HERMES_DASHBOARD_BASIC_AUTH_USERNAME:?Set HERMES_DASHBOARD_BASIC_AUTH_USERNAME in the Dokploy Environment tab}
       HERMES_DASHBOARD_BASIC_AUTH_PASSWORD: ${HERMES_DASHBOARD_BASIC_AUTH_PASSWORD:?Set HERMES_DASHBOARD_BASIC_AUTH_PASSWORD in the Dokploy Environment tab}
       # Keeps dashboard sessions valid across restarts and redeploys.
@@ -55,7 +56,8 @@ services:
     expose:
       - "9119"
     healthcheck:
-      # /api/status stays public even behind the auth gate.
+      # The gateway's listener mounts the dashboard API, and /api/status
+      # stays public even behind the sign-in gate.
       test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:9119/api/status"]
       interval: 30s
       timeout: 10s
